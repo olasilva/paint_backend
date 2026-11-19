@@ -25,6 +25,7 @@ app.use(helmet({ contentSecurityPolicy: false, crossOriginResourcePolicy: { poli
 const allowedOrigins = new Set([
   'https://forntendd-paint.vercel.app',
   'https://legendpaint.vercel.app',
+  'https://legendpaints.com',
   ...(process.env.CLIENT_ORIGIN || '')
     .split(',')
     .map((origin) => origin.trim())

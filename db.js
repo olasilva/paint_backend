@@ -6,7 +6,7 @@ import { seed } from './seed.js';
 const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'data');
 const sourceFile = path.join(dir, 'db.json');
 const file = process.env.VERCEL ? path.join('/tmp', 'legend-paints-db.json') : sourceFile;
-fs.mkdirSync(dir, { recursive: true });
+if (!process.env.VERCEL) fs.mkdirSync(dir, { recursive: true });
 let db;
 
 export function load() {
