@@ -14,7 +14,8 @@ import { load, save } from './db.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 4000;
-const SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex');
+const SECRET = process.env.JWT_SECRET || (process.env.NODE_ENV === 'production' ? null : crypto.randomBytes(32).toString('hex'));
+if (!SECRET) throw new Error('JWT_SECRET must be configured in production.');
 const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'admin@legendpaints.ng').toLowerCase();
 const ADMIN_HASH = process.env.ADMIN_PASSWORD ? bcrypt.hashSync(process.env.ADMIN_PASSWORD, 10) : null;
 
@@ -47,6 +48,7 @@ const tokenOf = (req) => (req.headers.authorization || '').replace(/^Bearer /, '
 const isAdmin = (req) => { try { jwt.verify(tokenOf(req), SECRET); return true; } catch { return false; } };
 const auth = (req, res, next) => (isAdmin(req) ? next() : res.status(401).json({ error: 'Please sign in again.' }));
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => k in o).map((k) => [k, typeof o[k] === 'string' ? o[k].trim() : o[k]]));
+const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const slugify = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
 function resource(name, { fields, required = [], publicFilter, prepare }) {
@@ -63,6 +65,7 @@ function resource(name, { fields, required = [], publicFilter, prepare }) {
     res.json(item);
   });
   r.post('/', auth, (req, res) => {
+    if (!isRecord(req.body)) return res.status(400).json({ error: 'A JSON object is required.' });
     const body = pick(req.body, fields);
     const missing = required.filter((k) => !body[k] && body[k] !== false);
     if (missing.length) return res.status(400).json({ error: `Missing: ${missing.join(', ')}` });
@@ -71,12 +74,14 @@ function resource(name, { fields, required = [], publicFilter, prepare }) {
     list().push(item); save(); res.status(201).json(item);
   });
   r.put('/:id', auth, (req, res) => {
+    if (!isRecord(req.body)) return res.status(400).json({ error: 'A JSON object is required.' });
     const item = list().find((i) => i.id === req.params.id);
     if (!item) return res.status(404).json({ error: 'Not found' });
-    Object.assign(item, pick(req.body, fields), { updatedAt: new Date().toISOString() });
-    const missing = required.filter((k) => !item[k] && item[k] !== false);
+    const updated = { ...item, ...pick(req.body, fields) };
+    const missing = required.filter((k) => !updated[k] && updated[k] !== false);
     if (missing.length) return res.status(400).json({ error: `Missing: ${missing.join(', ')}` });
-    prepare?.(item, item, list());
+    prepare?.(updated, item, list());
+    Object.assign(item, updated, { updatedAt: new Date().toISOString() });
     save(); res.json(item);
   });
   r.delete('/:id', auth, (req, res) => {
@@ -123,7 +128,11 @@ app.use('/api/posts', resource('posts', {
 // ---------- quotes ----------
 const quoteLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 10, message: { error: 'Too many requests. Please call 08023202635.' } });
 app.post('/api/quotes', quoteLimiter, (req, res) => {
-  const q = pick(req.body || {}, ['name', 'company', 'phone', 'email', 'details']);
+  if (!isRecord(req.body)) return res.status(400).json({ error: 'A JSON object is required.' });
+  const q = pick(req.body, ['name', 'company', 'phone', 'email', 'details']);
+  if (Object.values(q).some((value) => typeof value !== 'string')) {
+    return res.status(400).json({ error: 'All quote fields must be text.' });
+  }
   if (!q.name || !q.phone || !q.details) return res.status(400).json({ error: 'Name, phone number and project details are required.' });
   if (!/^[+\d][\d\s-]{6,19}$/.test(q.phone)) return res.status(400).json({ error: 'Enter a valid phone number.' });
   for (const k of Object.keys(q)) q[k] = String(q[k]).slice(0, k === 'details' ? 2000 : 200);
@@ -145,12 +154,13 @@ quotes.get('/', (req, res) => res.json([...db.quotes].sort((a, b) => b.createdAt
 quotes.put('/:id', (req, res) => {
   const q = db.quotes.find((x) => x.id === req.params.id);
   if (!q) return res.status(404).json({ error: 'Not found' });
-  if (!['new', 'contacted', 'won', 'closed'].includes(req.body.status)) return res.status(400).json({ error: 'Invalid status' });
+  if (!isRecord(req.body) || !['new', 'contacted', 'won', 'closed'].includes(req.body.status)) return res.status(400).json({ error: 'Invalid status' });
   q.status = req.body.status; save(); res.json(q);
 });
 quotes.post('/:id/reply', (req, res) => {
   const q = db.quotes.find((x) => x.id === req.params.id);
   if (!q) return res.status(404).json({ error: 'Not found' });
+  if (!isRecord(req.body)) return res.status(400).json({ error: 'A JSON object is required.' });
   const reply = typeof req.body.reply === 'string' ? req.body.reply.trim() : '';
   const replyChannel = typeof req.body.replyChannel === 'string' ? req.body.replyChannel.trim() : '';
   if (!reply) return res.status(400).json({ error: 'Reply message is required.' });
